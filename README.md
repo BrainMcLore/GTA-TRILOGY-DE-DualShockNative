@@ -4,11 +4,17 @@
 
 Native **DualShock 4 / DualSense** support and **PlayStation button prompts** for **GTA III**, **GTA Vice City**
 and **GTA San Andreas – The Definitive Edition** (all `1.0.112.48699928` / `1.112.48699928`). Written in
-**Rust**. No ASI Loader, no CLEO, no DS4Windows, no ViGEm, no injector: just an `XINPUT1_3.dll` proxy, an
-optional INI and one small shared `.pak` for the controller diagram.
+**Rust**: an `XINPUT1_3.dll` proxy, one shared `.pak` for the controller diagram and a standalone graphical
+**auto-installer** where each game can be installed or removed separately. No ASI Loader, no CLEO, no DS4Windows,
+no ViGEm, no injector.
 
 ## Features
 
+- **One-click installer (`DualShockNativeSetup.exe`)**: a dark themed Rust/egui GUI (RU/EN) that finds GTA III,
+  Vice City and San Andreas automatically (registry, Steam, Epic, common folders), shows the status of every
+  game and installs/uninstalls each game **independently** or all detected games at once. The DLL, INI and pak
+  are embedded in the setup exe, so a single file is enough. It refuses to touch a running game, keeps your
+  `DS4Native.ini` on reinstall, handles Vice City's ClassicRenderer automatically and can restore it on uninstall.
 - **PlayStation controller from game launch** in all three games: a background HID worker opens the
   DualShock 4 / DualSense and exposes it to the game as an XInput pad on the configured slot (sticks, triggers,
   face buttons, D-pad, Share/Options, L3/R3, rumble).
@@ -30,12 +36,36 @@ optional INI and one small shared `.pak` for the controller diagram.
   swapped Cross/Circle, rumble.
 - **Safe on other builds**: the in-memory patches run only when the host executable is a supported game with the
   expected bytes at every patched location; otherwise the mod stays passive and only forwards XInput.
-- **Open source** (MIT): Rust crate, unit tests and the reproducible pak build script.
+- **Open source** (MIT): Rust workspace (proxy DLL + installer), unit tests and the reproducible pak build script.
 
 ## Download and installation
 
-Download `GTA3DE-DualShockNative-v1.1.0-win64.zip` from the [Releases](../../releases) page (or use the files from
-`dist/`). The same three files install into any of the three games:
+Download `DualShockNativeSetup.exe` (or `GTA-Trilogy-DE-DualShockNative-v1.2.0-win64.zip`) from the
+[Releases](../../releases) page.
+
+### Auto-installer (recommended)
+
+Run `DualShockNativeSetup.exe` and press **Install** on any game card (or **Install to all detected**):
+
+- each game card shows whether the game was found and whether the mod is installed;
+- **Install / Reinstall** and **Uninstall** work per game, independently;
+- **Browse…** lets you point to a game folder manually (the game folder, the `Win64` folder or even the trilogy
+  root work);
+- the installer embeds `XINPUT1_3.dll`, `DS4Native.ini` and `DS4NativePlayStation_p.pak` and copies them into
+  the selected game (creating `Gameface\Content\Paks\~mods` if needed);
+- the game must be closed while installing/uninstalling (the installer checks and warns);
+- on reinstall, your existing `DS4Native.ini` is kept.
+
+| Game (`exe`) | What the installer does |
+|---|---|
+| GTA III (`LibertyCity.exe`) | `XINPUT1_3.dll`, `DS4Native.ini`, `DS4NativePlayStation_p.pak` |
+| Vice City (`ViceCity.exe`) | If a foreign `xinput1_3.dll` exists (ClassicRenderer bootstrap) it is renamed to `ClassicRendererLoader.dll`, then the mod files are installed. Uninstall removes the mod, restores `ClassicRendererLoader.dll` back to `xinput1_3.dll` and leaves other mods/ClassicRenderer intact. |
+| San Andreas (`SanAndreas.exe`) | `XINPUT1_3.dll`, `DS4Native.ini`, `DS4NativePlayStation_p.pak` (works with Ultimate ASI Loader `version.dll` / `SkyGfxDE.asi`) |
+
+### Manual installation
+
+The same three files are also attached to the release separately and can be copied by hand into any of the
+three games:
 
 | File | Destination |
 |---|---|
@@ -43,15 +73,11 @@ Download `GTA3DE-DualShockNative-v1.1.0-win64.zip` from the [Releases](../../rel
 | `DS4Native.ini` | same folder as `XINPUT1_3.dll` (optional; defaults are used if missing) |
 | `DS4NativePlayStation_p.pak` | `...\<Game> - The Definitive Edition\Gameface\Content\Paks\~mods\` (create `~mods` if needed) |
 
-Supported executables: `LibertyCity.exe` (GTA III), `ViceCity.exe` (Vice City), `SanAndreas.exe` (San Andreas).
-You can copy the files into one game or all three; each game writes its own `DS4Native.log` next to its `.exe`.
-
-> **Vice City with ClassicRenderer:** ClassicRenderer installs its own `xinput1_3.dll` loader next to
-> `ViceCity.exe`. Before copying this mod, rename that existing `xinput1_3.dll` to `ClassicRendererLoader.dll`
-> (same folder), then copy `XINPUT1_3.dll` here. On startup the proxy loads `ClassicRendererLoader.dll` if it is
-> present, so ClassicRenderer and DualShock Native work together. To uninstall, delete `XINPUT1_3.dll`,
-> `DS4Native.ini`, `DS4Native.log` and `DS4NativePlayStation_p.pak`, then rename `ClassicRendererLoader.dll`
-> back to `xinput1_3.dll`.
+> **Vice City with ClassicRenderer (manual install):** rename the existing `xinput1_3.dll` next to
+> `ViceCity.exe` to `ClassicRendererLoader.dll` first, then copy `XINPUT1_3.dll` there. On startup the proxy
+> loads `ClassicRendererLoader.dll` if present. To uninstall manually, delete `XINPUT1_3.dll`, `DS4Native.ini`,
+> `DS4Native.log` and `DS4NativePlayStation_p.pak`, then rename `ClassicRendererLoader.dll` back to
+> `xinput1_3.dll`.
 >
 > Do not run DS4Windows or a ViGEm Xbox emulator with the same controller at the same time; the game would see
 > two pads. ReShade (`dxgi.dll`), SkyGfxDE / Ultimate ASI Loader (`version.dll`) and ClassicRenderer do not
@@ -87,24 +113,35 @@ Rumble=true             ; vibration feedback
 Requirements: Windows 10/11 x64, [Rust 1.99.1](https://rustup.rs/) (pinned in `rust-toolchain.toml`),
 Visual Studio 2022 Build Tools with **Desktop development with C++** and the Windows SDK.
 
+The repository is a Cargo workspace: the root package is the `XINPUT1_3.dll` proxy, `installer/` is the
+`DualShockNativeSetup.exe` GUI installer (eframe/egui).
+
 ```powershell
 cargo fmt --all -- --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-cargo build --release --locked        # -> target\release\XINPUT1_3.dll
-```
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 
-Rebuilding the prompt pak (optional; requires Python 3.10+, Pillow, numpy and `repak.exe`):
+# 1) proxy DLL -> target\release\XINPUT1_3.dll (copy it to dist\)
+cargo build --release --locked -p dualshock-native
 
-```powershell
+# 2) rebuild the prompt pak into dist\ (optional, requires the game's pakchunk1)
 python tools/build_ps_prompt_pak.py `
   --paks "C:\Games\GTA - The Trilogy - DE\GTA III - The Definitive Edition\Gameface\Content\Paks" `
   --repak path\to\repak.exe `
   --out dist\DS4NativePlayStation_p.pak
+
+# 3) installer -> target\release\DualShockNativeSetup.exe
+#    (embeds XINPUT1_3.dll, DS4Native.ini and DS4NativePlayStation_p.pak from dist\;
+#     set DUALSHOCK_PAYLOAD_DIR to use another folder, DUALSHOCK_REQUIRE_PAYLOAD=1 to fail if missing)
+cargo build --release --locked -p dualshock-native-installer
 ```
 
-`--paks` can point to the `Paks` folder of any of the three games; the controller UI files in `pakchunk1` are
-identical in all of them.
+Or run `tools/build_release.ps1` which builds the DLL and installer, stages `dist\` and produces the zip with
+checksums (expects the pak to be built in `dist\` already, or pass `-BuildPak` with `-Repak` and `-Paks`).
+
+The installer's build script reads `XINPUT1_3.dll`, `DS4Native.ini` and `DS4NativePlayStation_p.pak` from
+`dist\` (or `DUALSHOCK_PAYLOAD_DIR`) and embeds them into the setup executable; without those files a dev build
+still compiles with empty placeholders and a warning.
 
 ### Project layout
 
@@ -113,8 +150,13 @@ identical in all of them.
 | `src/lib.rs` | XInput proxy exports, shared companion loader, per-game GTA III / Vice City / San Andreas prompt patches, real-XInput forwarding |
 | `src/pad.rs` | HID worker, DualShock 4 / DualSense report parser, rumble |
 | `src/config.rs` | `DS4Native.ini` parser |
+| `installer/src/app.rs` | egui installer UI (game cards, per-game install/uninstall, log, RU/EN) |
+| `installer/src/core.rs` | Install/uninstall/status logic, ClassicRenderer handling, registry/Steam/Epic auto-detection |
+| `installer/src/i18n.rs` | Russian / English UI strings |
+| `installer/src/main.rs` | Installer entry point, fonts, style, window icon |
 | `XINPUT1_3.def` | Export table with the right ordinals (`@2`, `@3`, `@100`…) |
 | `tools/build_ps_prompt_pak.py` | Reproducible builder of `DS4NativePlayStation_p.pak` |
+| `tools/build_release.ps1` | Release script: DLL + installer + zip + `SHA256SUMS.txt` |
 | `DS4Native.ini` | Example configuration |
 
 ## How it works
@@ -144,6 +186,9 @@ identical in all of them.
   (same file size, bytecode untouched; Share/Options have no PC slots, as in the original) and replaces the
   Xbox One / Xbox Series controller UI layouts with the DualShock 4 layout. Because mod `.uexp` files must match
   the export serial size, the builder strips the 4-byte trailing package tag from override files.
+- **Auto-detection**: the installer scans the Windows uninstall registry entries, Steam library folders, Epic
+  Games manifests and common install folders, then validates each candidate by looking for
+  `Gameface\Binaries\Win64\<exe>`. No network access is used.
 
 ## Credits and licence
 

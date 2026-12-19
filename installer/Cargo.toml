@@ -1,0 +1,22 @@
+[package]
+name = "dualshock-native-installer"
+description = "Auto-installer for DualShock Native (GTA Trilogy Definitive Edition)"
+version = "1.2.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+authors = ["DualShock Native contributors"]
+
+[[bin]]
+name = "DualShockNativeSetup"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts"] }
+rfd = { version = "0.15.4", default-features = false }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+] }
