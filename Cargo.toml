@@ -1,0 +1,27 @@
+[package]
+name = "dualshock-native"
+description = "DualShock 4 / DualSense native XInput provider and PlayStation prompt switch for GTA III: The Definitive Edition"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+authors = ["DualShock Native contributors"]
+
+[lib]
+name = "XINPUT1_3"
+crate-type = ["cdylib"]
+
+[dependencies]
+hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
