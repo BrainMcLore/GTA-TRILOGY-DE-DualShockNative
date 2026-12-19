@@ -18,8 +18,10 @@ injector: just an `XINPUT1_3.dll` proxy, an optional INI and one small `.pak` fo
   hints (`L1`/`R1`), **Back** hints and help texts show PlayStation symbols.
 - **DualShock 4 controls diagram**: `DS4NativePlayStation_p.pak` replaces the Xbox One / Xbox Series / generic
   controller diagrams in **Options → Controls** and **Adjust Control Layout** with the game's own DualShock 4
-  diagram (mip levels 512–32 are regenerated from the DualShock 4 base mip, so the picture stays sharp) and
-  applies the matching DualShock slot layout.
+  diagram (mip levels 512–32 are regenerated from the DualShock 4 base mip, so the picture stays sharp). The
+  callout labels use the generic PC `ControllerUI_Base` widget, so the pak also moves its label slots to the
+  DualShock 4 positions — every hint now sits on its own callout line (L2/L1/D-pad/sticks, Cross/Circle/Square/
+  Triangle, L3/R3) instead of the old Xbox positions.
 - **Configurable**: `DS4Native.ini` — enable/disable, XInput slot, deadzone, pad priority, PlayStation prompts,
   swapped Cross/Circle, rumble.
 - **Safe on other builds**: the in-memory patches run only when the host executable is `LibertyCity.exe` with the
@@ -28,7 +30,7 @@ injector: just an `XINPUT1_3.dll` proxy, an optional INI and one small `.pak` fo
 
 ## Download and installation
 
-Download `GTA3DE-DualShockNative-v1.0.0-win64.zip` from the [Releases](../../releases) page (or use the files from
+Download `GTA3DE-DualShockNative-v1.0.1-win64.zip` from the [Releases](../../releases) page (or use the files from
 `dist/`) and copy:
 
 | File | Destination |
@@ -107,10 +109,12 @@ python tools/build_ps_prompt_pak.py `
   (`20` = Xbox 360, `16` = PS4). The setter at RVA `0x00bf48b0` and two XInput poll writers at `0x00bf5fcd` and
   `0x00bf65cf` overwrite it with `0`; all three are patched in memory (verified against expected bytes) so the
   table stays `16` and the game builds `ButtonsPS4` glyphs. No game file on disk is modified for prompts.
-- **Diagram pak**: the controls screen on PC uses the generic/Xbox controller textures from pakchunk1 and the
-  Xbox slot layout. The mod pak overrides those textures with the game's DualShock 4 diagram (including
-  regenerated mips) and the controller UI slot layouts with the DualShock 4 layout. Because mod `.uexp` files
-  must match the export serial size, the builder strips the 4-byte trailing package tag from override files.
+- **Diagram pak**: the controls screen on PC uses the generic/Xbox controller texture and the `ControllerUI_Base`
+  widget from pakchunk1. The mod pak overrides that texture with the game's DualShock 4 diagram (including
+  regenerated mips), moves the 16 callout label anchors in `ControllerUI_Base.uexp` to the DualShock 4 positions
+  (same file size, bytecode untouched; Share/Options have no PC slots, as in the original) and replaces the
+  Xbox One / Xbox Series controller UI layouts with the DualShock 4 layout. Because mod `.uexp` files must match
+  the export serial size, the builder strips the 4-byte trailing package tag from override files.
 
 ## Credits and licence
 

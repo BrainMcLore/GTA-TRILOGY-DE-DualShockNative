@@ -5,6 +5,10 @@ What the pak changes (all assets come from the game's own pakchunk1):
   * T_Generic_controller_BC, T_XboxOne_controller_BC, T_XboxX_controller_BC:
     base mip + mips 512..32 are replaced with the game's DualShock 4 diagram
     (from T_PS4_controller_BC), keeping the original 11-mip container layout.
+  * ControllerUI_Base.uexp (the generic PC layout used on Windows): the slot
+    anchors of its 16 callout labels are moved to the DualShock 4 positions
+    from ControllerUI_PS4.uexp, so labels line up with the baked callout lines
+    of the DualShock 4 diagram. Blueprint bytecode and file size are unchanged.
   * ControllerUI_XBoxOne.uexp / ControllerUI_XBoxSX.uexp: replaced with the
     DualShock 4 slot layout from ControllerUI_PS4.uexp.
 
@@ -136,6 +140,120 @@ def strip_tag(data: bytes) -> bytes:
     return data[:-4]
 
 
+# ControllerButtonIDDefinitions enumerator order (index -> internal button id).
+BUTTON_NAMES = {
+    0: "A",
+    1: "B",
+    2: "X",
+    3: "Y",
+    4: "START",
+    5: "BACK",
+    6: "L1",
+    7: "R1",
+    8: "DPADUP",
+    9: "DPADDOWN",
+    10: "DPADLEFT",
+    11: "DPADRIGHT",
+    12: "L3",
+    13: "R3",
+    14: "L2_DIGITAL",
+    15: "R2_DIGITAL",
+    16: "AXIS_X1",
+    17: "AXIS_Y1",
+    18: "AXIS_X2",
+    19: "AXIS_Y2",
+    20: "AXIS_L2",
+    21: "AXIS_R2",
+}
+
+
+def parse_name_table(uasset: bytes) -> list[str]:
+    """Read the FName table of a cooked UE4 .uasset (GTA DE package layout)."""
+    name_count = struct.unpack_from("<i", uasset, 0x29)[0]
+    name_offset = struct.unpack_from("<i", uasset, 0x2D)[0]
+    if not (0 < name_count < 2000 and 0 < name_offset < len(uasset)):
+        raise ValueError("unexpected .uasset header")
+    names: list[str] = []
+    p = name_offset
+    for _ in range(name_count):
+        length = struct.unpack_from("<i", uasset, p)[0]
+        p += 4
+        if length <= 0 or p + length + 4 > len(uasset):
+            raise ValueError("unexpected .uasset name table")
+        names.append(uasset[p : p + length - 1].decode("latin1"))
+        p += length + 4
+    return names
+
+
+def enum_name_indexes(names: list[str]) -> dict[int, str]:
+    """Map FName index of ControllerButtonIDDefinitions::NewEnumeratorN -> id."""
+    prefix = "ControllerButtonIDDefinitions::NewEnumerator"
+    out: dict[int, str] = {}
+    for i, s in enumerate(names):
+        if s.startswith(prefix):
+            n = int(s[len(prefix) :])
+            if n in BUTTON_NAMES:
+                out[i] = BUTTON_NAMES[n]
+    return out
+
+
+def read_controller_layout(
+    uexp: bytes, uasset: bytes, anchor_offset: int, count: int
+) -> list[tuple[str, float, float, float, float]]:
+    """Decode (button, x1, y1, x2, y2) for each ButtonLayouts entry.
+
+    Each ControllerButtonLayout struct is 0x1db bytes of tagged properties;
+    the ButtonValue FName sits 0x6a bytes before its Anchors.Minimum.X float
+    (the first of the layout floats: x1, y1, then x2, y2 at +0x39).
+    """
+    names = parse_name_table(uasset)
+    idx_to_button = enum_name_indexes(names)
+    entries = []
+    stride = 0x1DB
+    for k in range(count):
+        b0 = anchor_offset + k * stride
+        bv = struct.unpack_from("<I", uexp, b0 - 0x6A)[0]
+        if bv not in idx_to_button:
+            raise ValueError(f"unknown ButtonValue name index {bv} in entry {k}")
+        x1, y1 = struct.unpack_from("<ff", uexp, b0)
+        x2, y2 = struct.unpack_from("<ff", uexp, b0 + 0x39)
+        entries.append((idx_to_button[bv], x1, y1, x2, y2))
+    return entries
+
+
+def patch_base_layout(
+    base_uexp: bytes, base_uasset: bytes, ps4_uexp: bytes, ps4_uasset: bytes
+) -> bytes:
+    """Move ControllerUI_Base callout slots to the DualShock 4 positions.
+
+    ControllerUI_Base is the widget instantiated on PC and it owns the 16
+    generic callout labels. Its ButtonLayouts array keeps 16 entries, so only
+    the anchor floats of each entry are rewritten in place; the array count,
+    bytecode and file length stay untouched. The two PC-absent slots (Share /
+    Options) simply remain without labels, as they have no action.
+    """
+    if len(base_uexp) != 41689 or base_uexp[-4:] != PACKAGE_TAG:
+        raise ValueError("unexpected ControllerUI_Base.uexp size or tail")
+    if len(ps4_uexp) != 9908 or ps4_uexp[-4:] != PACKAGE_TAG:
+        raise ValueError("unexpected ControllerUI_PS4.uexp size or tail")
+
+    base_layout = read_controller_layout(base_uexp, base_uasset, 0x6783, 16)
+    ps4_layout = {
+        button: (x1, y1, x2, y2)
+        for button, x1, y1, x2, y2 in read_controller_layout(ps4_uexp, ps4_uasset, 0x54F, 18)
+    }
+    out = bytearray(base_uexp)
+    stride = 0x1DB
+    for k, (button, _x1, _y1, _x2, _y2) in enumerate(base_layout):
+        if button not in ps4_layout:
+            raise ValueError(f"button {button} missing in ControllerUI_PS4 layout")
+        px1, py1, px2, py2 = ps4_layout[button]
+        b0 = 0x6783 + k * stride
+        struct.pack_into("<ff", out, b0, px1, py1)
+        struct.pack_into("<ff", out, b0 + 0x39, px2, py2)
+    return strip_tag(bytes(out))
+
+
 def build_ds4_texture(ps4_uexp: bytes, ps5_uexp: bytes) -> bytes:
     """Return T_Generic/T_Xbox* compatible 11-mip texture with DualShock 4 pixels."""
     if len(ps4_uexp) != 1048844 or len(ps5_uexp) != 1398756:
@@ -182,9 +300,12 @@ def main() -> None:
         f"{materials}/T_XboxX_controller_BC.uexp",
         f"{materials}/T_PS4_controller_BC.uexp",
         f"{materials}/T_PS5_controller_BC.uexp",
+        f"{objects}/ControllerUI_PS4.uasset",
         f"{objects}/ControllerUI_PS4.uexp",
         f"{objects}/ControllerUI_XBoxOne.uexp",
         f"{objects}/ControllerUI_XBoxSX.uexp",
+        f"{objects}/ControllerUI_Base.uasset",
+        f"{objects}/ControllerUI_Base.uexp",
     ]
     with tempfile.TemporaryDirectory(prefix="ds4pak_") as tmp:
         tmp_path = Path(tmp)
@@ -198,6 +319,12 @@ def main() -> None:
             (bm / "T_PS5_controller_BC.uexp").read_bytes(),
         )
         ps4_ui = strip_tag((bo / "ControllerUI_PS4.uexp").read_bytes())
+        base_ui = patch_base_layout(
+            (bo / "ControllerUI_Base.uexp").read_bytes(),
+            (bo / "ControllerUI_Base.uasset").read_bytes(),
+            (bo / "ControllerUI_PS4.uexp").read_bytes(),
+            (bo / "ControllerUI_PS4.uasset").read_bytes(),
+        )
 
         stage = tmp_path / "stage"
         sm = stage / "Common" / "UI" / "Materials"
@@ -209,6 +336,7 @@ def main() -> None:
             (sm / f"{name}.uexp").write_bytes(ds4_tex)
         for name in ("ControllerUI_XBoxOne.uexp", "ControllerUI_XBoxSX.uexp"):
             (so / name).write_bytes(ps4_ui)
+        (so / "ControllerUI_Base.uexp").write_bytes(base_ui)
 
         args.out.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
