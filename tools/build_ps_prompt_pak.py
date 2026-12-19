@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Build DS4NativePlayStation_p.pak for GTA III: The Definitive Edition.
+"""Build DS4NativePlayStation_p.pak for the GTA Trilogy Definitive Edition
+(GTA III, Vice City, San Andreas - the shared controller UI files in pakchunk1
+are identical in all three games, so one pak works for all of them).
 
 What the pak changes (all assets come from the game's own pakchunk1):
   * T_Generic_controller_BC, T_XboxOne_controller_BC, T_XboxX_controller_BC:

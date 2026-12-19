@@ -1,12 +1,13 @@
 //! `XINPUT1_3.dll` proxy that exposes a connected DualShock 4 / DualSense as
-//! an XInput gamepad and switches GTA III DE to its built-in PlayStation
-//! button prompt set.
+//! an XInput gamepad and switches the GTA Trilogy Definitive Edition games
+//! (GTA III, Vice City, San Andreas) to their built-in PlayStation button
+//! prompt sets.
 //!
-//! The DLL is meant to be dropped next to `LibertyCity.exe`. The game imports
-//! `XInputGetState` (ordinal 2) and `XInputSetState` (ordinal 3) from
-//! `XINPUT1_3.dll`, so Windows loads this proxy instead of the system library.
-//! All calls that are not served by the virtual Sony pad are forwarded to the
-//! real `%SystemRoot%\System32\XInput1_3.dll`.
+//! The DLL is meant to be dropped next to `LibertyCity.exe`, `ViceCity.exe` or
+//! `SanAndreas.exe`. The games import `XInputGetState` (ordinal 2) and
+//! `XInputSetState` (ordinal 3) from `XINPUT1_3.dll`, so Windows loads this
+//! proxy instead of the system library. All calls that are not served by the
+//! virtual Sony pad are forwarded to the real `%SystemRoot%\System32\XInput1_3.dll`.
 
 #![allow(non_snake_case)]
 // The exported XInput entry points are C ABI functions called by the game;
@@ -37,39 +38,90 @@ const ERROR_BAD_ARGUMENTS: u32 = 160;
 const ERROR_DEVICE_NOT_CONNECTED: u32 = 1167;
 const ERROR_EMPTY: u32 = 4306;
 
-// RVAs in GTA III: The Definitive Edition 1.112.48699928 (LibertyCity.exe
-// 1.0.112.48699928). The table holds four controller type ids (one per
-// player). 20 = Xbox 360 prompts, 16 = PlayStation 4 prompts. The function at
-// 0xbf48b0 is the setter the PC input layer calls with 0 (generic XInput)
-// whenever it polls the pad; without patching it the table never stays at 16.
-const EXE_PS_PROMPT_TABLE_RVA: usize = 0x04d6_3290;
-const EXE_SET_CONTROLLER_TYPE_RVA: usize = 0x00bf_48b0;
+// Controller-type prompt patches for the three games, all version
+// 1.0.112.48699928 (1.112.48699928). Each executable keeps a table of four
+// controller type ids (one per player): 20 = Xbox 360 prompts, 16 =
+// PlayStation 4 prompts. A setter called with 0 (generic XInput) whenever the
+// PC input layer polls the pad and two XInput poll writers would reset the
+// table to 0, so all three places are patched. Every patch is applied only
+// after the host executable name AND the original bytes match.
+struct PromptHost {
+    exe_name: &'static str,
+    /// RVA of the 4 x u32 controller type table (initial value 20 in .data).
+    prompt_table_rva: usize,
+    /// RVA of the setter at +6 (after `cmp r9d, 4; jge ...`):
+    ///   xor ecx, ecx; mov eax, 0x14; test dl, dl; lea rdx, [rip+...]; cmove ecx, eax
+    /// Patched to always leave 0x10 (PS4) in ecx:
+    ///   mov ecx, 0x10; nop; nop; test dl, dl; lea rdx, [rip+...]; nop; nop; nop
+    setter_patch_rva: usize,
+    setter_original: [u8; 19],
+    /// RVA of `mov dword ptr [rdx + rcx*4 + table], edi` (edi = 0) -> NOP x 7.
+    writer_a_rva: usize,
+    writer_a_original: [u8; 7],
+    /// RVA of `mov dword ptr [rdx + rcx*4 + table], 0` -> NOP x 11.
+    writer_b_rva: usize,
+    writer_b_original: [u8; 11],
+}
+
+const SETTER_PATCHED_HEAD: [u8; 7] = [0xB9, 0x10, 0x00, 0x00, 0x00, 0x90, 0x90];
+const SETTER_PATCHED_TAIL: [u8; 3] = [0x90, 0x90, 0x90];
 const CONTROLLER_TYPE_PS4: u32 = 16;
 
-// Bytes at EXE_SET_CONTROLLER_TYPE_RVA + 6 in the stock executable:
-//   xor ecx, ecx; mov eax, 0x14; test dl, dl; lea rdx, [rip+...]; cmove ecx, eax
-// Patched to always leave 0x10 (PS4) in ecx:
-//   mov ecx, 0x10; nop; nop; test dl, dl; lea rdx, [rip+...]; nop; nop; nop
-const SET_CONTROLLER_TYPE_ORIGINAL: [u8; 19] = [
-    0x33, 0xC9, 0xB8, 0x14, 0x00, 0x00, 0x00, 0x84, 0xD2, 0x48, 0x8D, 0x15, 0xCA, 0xE9, 0x16, 0x04,
-    0x0F, 0x44, 0xC8,
-];
-const SET_CONTROLLER_TYPE_PATCHED: [u8; 19] = [
-    0xB9, 0x10, 0x00, 0x00, 0x00, 0x90, 0x90, 0x84, 0xD2, 0x48, 0x8D, 0x15, 0xCA, 0xE9, 0x16, 0x04,
-    0x90, 0x90, 0x90,
+const PROMPT_HOSTS: [PromptHost; 3] = [
+    PromptHost {
+        exe_name: "LibertyCity.exe",
+        prompt_table_rva: 0x04d6_3290,
+        setter_patch_rva: 0x00bf_48b6,
+        setter_original: [
+            0x33, 0xC9, 0xB8, 0x14, 0x00, 0x00, 0x00, 0x84, 0xD2, 0x48, 0x8D, 0x15, 0xCA, 0xE9,
+            0x16, 0x04, 0x0F, 0x44, 0xC8,
+        ],
+        writer_a_rva: 0x00bf_5fcd,
+        writer_a_original: [0x89, 0xBC, 0x8A, 0x90, 0x32, 0xD6, 0x04],
+        writer_b_rva: 0x00bf_65cf,
+        writer_b_original: [
+            0xC7, 0x84, 0x8A, 0x90, 0x32, 0xD6, 0x04, 0x00, 0x00, 0x00, 0x00,
+        ],
+    },
+    PromptHost {
+        exe_name: "ViceCity.exe",
+        prompt_table_rva: 0x04de_6290,
+        setter_patch_rva: 0x00bf_9406,
+        setter_original: [
+            0x33, 0xC9, 0xB8, 0x14, 0x00, 0x00, 0x00, 0x84, 0xD2, 0x48, 0x8D, 0x15, 0x7A, 0xCE,
+            0x1E, 0x04, 0x0F, 0x44, 0xC8,
+        ],
+        writer_a_rva: 0x00bf_ab1d,
+        writer_a_original: [0x89, 0xBC, 0x8A, 0x90, 0x62, 0xDE, 0x04],
+        writer_b_rva: 0x00bf_b11f,
+        writer_b_original: [
+            0xC7, 0x84, 0x8A, 0x90, 0x62, 0xDE, 0x04, 0x00, 0x00, 0x00, 0x00,
+        ],
+    },
+    PromptHost {
+        exe_name: "SanAndreas.exe",
+        prompt_table_rva: 0x0502_5290,
+        setter_patch_rva: 0x00c1_5cf6,
+        setter_original: [
+            0x33, 0xC9, 0xB8, 0x14, 0x00, 0x00, 0x00, 0x84, 0xD2, 0x48, 0x8D, 0x15, 0x8A, 0xF5,
+            0x40, 0x04, 0x0F, 0x44, 0xC8,
+        ],
+        writer_a_rva: 0x00c1_740d,
+        writer_a_original: [0x89, 0xBC, 0x8A, 0x90, 0x52, 0x02, 0x05],
+        writer_b_rva: 0x00c1_7a0f,
+        writer_b_original: [
+            0xC7, 0x84, 0x8A, 0x90, 0x52, 0x02, 0x05, 0x00, 0x00, 0x00, 0x00,
+        ],
+    },
 ];
 
-// Two more places in the stock executable overwrite table[slot] with 0
-// (generic XInput) while the pad is polled:
-//   mov dword ptr [rdx + rcx*4 + table], edi   (with edi = 0)
-//   mov dword ptr [rdx + rcx*4 + table], 0
-// NOP both stores so the table keeps the PS4 id written at startup.
-const EXE_XINPUT_TYPE_WRITER_A_RVA: usize = 0x00bf_5fcd;
-const XINPUT_TYPE_WRITER_A_ORIGINAL: [u8; 7] = [0x89, 0xBC, 0x8A, 0x90, 0x32, 0xD6, 0x04];
-const EXE_XINPUT_TYPE_WRITER_B_RVA: usize = 0x00bf_65cf;
-const XINPUT_TYPE_WRITER_B_ORIGINAL: [u8; 11] = [
-    0xC7, 0x84, 0x8A, 0x90, 0x32, 0xD6, 0x04, 0x00, 0x00, 0x00, 0x00,
-];
+/// Name of the original proxy DLL to chain-load at process start, used by the
+/// Vice City ClassicRenderer mod (its `xinput1_3.dll` bootstrap is renamed to
+/// this file so that this proxy can take over `XINPUT1_3.dll` without
+/// disabling ClassicRenderer).
+const COMPANION_LOADER: &str = "ClassicRendererLoader.dll";
+
+static COMPANION_LOADED: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -200,6 +252,9 @@ fn bridge() -> &'static Bridge {
             config.swap_face_buttons,
             config.rumble
         ));
+        if COMPANION_LOADED.load(Ordering::Relaxed) {
+            log::write(&format!("companion {COMPANION_LOADER} loaded"));
+        }
 
         if config.playstation_prompts {
             apply_ps_prompt_patch();
@@ -226,9 +281,43 @@ fn bridge() -> &'static Bridge {
     })
 }
 
-/// Resolves the address of GTA III's controller-type table, but only when the
-/// host executable really is LibertyCity.exe (the proxy can also be loaded by
-/// other tools and tests, where that RVA would point into unrelated memory).
+/// Loads the original ClassicRenderer proxy DLL (renamed to
+/// `ClassicRendererLoader.dll`) at process start, before the game reaches its
+/// first XInput call. ClassicRenderer needs to initialise very early to hook
+/// Unreal's ProcessEvent, so this runs from `DllMain` instead of lazily.
+fn load_companion_loader() {
+    let path = module_dir().join(COMPANION_LOADER);
+    if !path.is_file() {
+        return;
+    }
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    if unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.is_ok() {
+        COMPANION_LOADED.store(true, Ordering::Relaxed);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn DllMain(
+    _instance: *mut core::ffi::c_void,
+    reason: u32,
+    _reserved: *mut core::ffi::c_void,
+) -> i32 {
+    const DLL_PROCESS_ATTACH: u32 = 1;
+    if reason == DLL_PROCESS_ATTACH {
+        load_companion_loader();
+    }
+    1
+}
+
+/// Resolves the address of the active game's controller-type table, but only
+/// when the host executable is one of the supported trilogy games (the proxy
+/// can also be loaded by other tools and tests, where those RVAs would point
+/// into unrelated memory).
 fn ps_prompt_table() -> Option<usize> {
     static TABLE: OnceLock<Option<usize>> = OnceLock::new();
     *TABLE.get_or_init(|| {
@@ -239,14 +328,17 @@ fn ps_prompt_table() -> Option<usize> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if !host_name.eq_ignore_ascii_case("LibertyCity.exe") {
+        let Some(host) = PROMPT_HOSTS
+            .iter()
+            .find(|h| host_name.eq_ignore_ascii_case(h.exe_name))
+        else {
             log::write(&format!(
-                "PS prompts: host is {host_name}, not LibertyCity.exe; skipping in-memory patch"
+                "PS prompts: host is {host_name}, not a supported GTA trilogy executable; skipping in-memory patch"
             ));
             return None;
-        }
+        };
         let host_size = std::fs::metadata(&host_path).map(|m| m.len()).unwrap_or(0);
-        if host_size < (EXE_PS_PROMPT_TABLE_RVA + 16) as u64 {
+        if host_size < (host.prompt_table_rva + 16) as u64 {
             log::write("PS prompts: unexpected executable size; skipping patch");
             return None;
         }
@@ -258,12 +350,13 @@ fn ps_prompt_table() -> Option<usize> {
             }
         };
         let base = module.0 as usize;
-        let address = base + EXE_PS_PROMPT_TABLE_RVA;
+        let address = base + host.prompt_table_rva;
         let values = unsafe { std::slice::from_raw_parts(address as *const u32, 4) };
         log::write(&format!(
-            "PS prompts: controller type table at {address:#x} starts as {values:?}"
+            "PS prompts: host {}; controller type table at {address:#x} starts as {values:?}",
+            host.exe_name
         ));
-        install_controller_type_patch(base);
+        install_controller_type_patch(base, host);
         Some(address)
     })
 }
@@ -312,31 +405,35 @@ fn patch_code(base: usize, rva: usize, original: &[u8], patched: &[u8], label: &
 /// Patches the controller-type setter and the two XInput poll writers so the
 /// game keeps asking for the PS4 prompt set instead of falling back to 0
 /// (generic XInput = Xbox 360) whenever the pad is used.
-fn install_controller_type_patch(base: usize) {
+fn install_controller_type_patch(base: usize, host: &PromptHost) {
+    let mut setter_patched = host.setter_original;
+    setter_patched[..SETTER_PATCHED_HEAD.len()].copy_from_slice(&SETTER_PATCHED_HEAD);
+    let tail_start = setter_patched.len() - SETTER_PATCHED_TAIL.len();
+    setter_patched[tail_start..].copy_from_slice(&SETTER_PATCHED_TAIL);
     patch_code(
         base,
-        EXE_SET_CONTROLLER_TYPE_RVA + 6,
-        &SET_CONTROLLER_TYPE_ORIGINAL,
-        &SET_CONTROLLER_TYPE_PATCHED,
+        host.setter_patch_rva,
+        &host.setter_original,
+        &setter_patched,
         "controller type setter",
     );
     patch_code(
         base,
-        EXE_XINPUT_TYPE_WRITER_A_RVA,
-        &XINPUT_TYPE_WRITER_A_ORIGINAL,
+        host.writer_a_rva,
+        &host.writer_a_original,
         &[0x90; 7],
         "XInput controller type writer A",
     );
     patch_code(
         base,
-        EXE_XINPUT_TYPE_WRITER_B_RVA,
-        &XINPUT_TYPE_WRITER_B_ORIGINAL,
+        host.writer_b_rva,
+        &host.writer_b_original,
         &[0x90; 11],
         "XInput controller type writer B",
     );
 }
 
-/// GTA III keeps rewriting the controller-type table to 0 ("default XInput")
+/// The game keeps rewriting the controller-type table to 0 ("default XInput")
 /// whenever it notices the pad, and 0 is rendered as Xbox 360 prompts. Keep the
 /// PS4 type (16) in place so the next input-mode switch builds `ButtonsPS4`.
 fn ensure_ps_prompt_table() {
@@ -699,4 +796,49 @@ pub unsafe extern "system" fn XInputPowerOffController(dw_user_index: u32) -> u3
         }
     }
     ERROR_DEVICE_NOT_CONNECTED
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_hosts_target_their_own_controller_type_table() {
+        for host in &PROMPT_HOSTS {
+            let table = host.prompt_table_rva as u32;
+            assert_eq!(
+                u32::from_le_bytes(host.writer_a_original[3..7].try_into().unwrap()),
+                table,
+                "{} writer A displacement",
+                host.exe_name
+            );
+            assert_eq!(
+                u32::from_le_bytes(host.writer_b_original[3..7].try_into().unwrap()),
+                table,
+                "{} writer B displacement",
+                host.exe_name
+            );
+            let lea_disp = i32::from_le_bytes(host.setter_original[12..16].try_into().unwrap());
+            let lea_end = (host.setter_patch_rva + 16) as i64;
+            assert_eq!(
+                (lea_end + lea_disp as i64) as u32,
+                table,
+                "{} setter lea target",
+                host.exe_name
+            );
+        }
+    }
+
+    #[test]
+    fn setter_patch_only_changes_condition_and_result() {
+        for host in &PROMPT_HOSTS {
+            let mut patched = host.setter_original;
+            patched[..SETTER_PATCHED_HEAD.len()].copy_from_slice(&SETTER_PATCHED_HEAD);
+            let tail_start = patched.len() - SETTER_PATCHED_TAIL.len();
+            patched[tail_start..].copy_from_slice(&SETTER_PATCHED_TAIL);
+            assert_eq!(&patched[7..16], &host.setter_original[7..16]);
+            assert_eq!(&patched[..7], &SETTER_PATCHED_HEAD);
+            assert_eq!(&patched[16..], &SETTER_PATCHED_TAIL);
+        }
+    }
 }

@@ -1,7 +1,7 @@
 [package]
 name = "dualshock-native"
-description = "DualShock 4 / DualSense native XInput provider and PlayStation prompt switch for GTA III: The Definitive Edition"
-version = "1.0.1"
+description = "DualShock 4 / DualSense native XInput provider and PlayStation prompt switch for the GTA Trilogy Definitive Edition (III, Vice City, San Andreas)"
+version = "1.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
